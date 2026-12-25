@@ -43,6 +43,11 @@
     .profile-link svg{width:1rem;height:1rem;flex:none;color:var(--subtle)}
     .profile-link:hover,.profile-link:focus-visible{color:var(--text);text-decoration:underline;text-underline-offset:.22em}
     .contact-dialog{width:min(29rem,calc(100% - 2rem));max-block-size:calc(100dvh - 3rem);overflow:auto;margin:auto;padding:clamp(1rem,5vw,1.55rem);border:1px solid var(--line);border-radius:13px;color:var(--text);background:var(--surface);box-shadow:0 16px 46px #080610a0}
+    .contact-dialog.challenge-open{position:fixed;inset:0;block-size:min(41rem,calc(100dvh - 1rem));max-block-size:calc(100dvh - 1rem);width:min(29rem,calc(100% - .75rem));overflow:hidden}
+    #contact-challenge{position:absolute;inset:4.6rem 0 0;z-index:2;pointer-events:none;display:flex;align-items:safe center;justify-content:safe center}
+    #contact-challenge iframe{flex:none}
+    .challenge-open #contact-note{visibility:hidden}
+    .challenge-open #contact-challenge{pointer-events:auto;overflow:auto;overscroll-behavior:contain;background:var(--surface);border-top:1px solid var(--line)}
     .contact-dialog::backdrop{background:#090812c9}
     .contact-heading{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
     .dialog-close{background:transparent;border:0;color:var(--muted);font:1.45rem var(--sans);width:48px;height:48px;cursor:pointer;border-radius:7px}
@@ -219,6 +224,7 @@
       <p class="contact-status" id="contact-status" role="status" aria-live="polite"></p>
       <button class="button primary contact-send" type="submit" disabled>Send message</button>
     </form>
+    <div id="contact-challenge"></div>
     <noscript><p>Turn on JavaScript to send a message.</p></noscript>
   </dialog>
   <script>
@@ -226,6 +232,7 @@
       const dialog = document.getElementById('contact-dialog');
       const form = document.getElementById('contact-form');
       const widget = document.getElementById('contact-captcha');
+      const challenge = document.getElementById('contact-challenge');
       const status = document.getElementById('contact-status');
       const send = form.querySelector('button[type="submit"]');
       const email = form.elements.namedItem('email');
@@ -237,10 +244,14 @@
         status.textContent = 'Verification could not load. Close and reopen Contact to try again.';
       };
       window.initLeoContactCaptcha = () => {
+        if (!dialog.open || widgetId !== undefined) return;
         try {
           widgetId = window.hcaptcha.render(widget, {
+            'challenge-container': challenge,
             sitekey: '50b2fe65-b00b-4b9e-ad62-3ba471098be2', size: dialog.clientWidth < 340 ? 'compact' : 'normal',
-            callback: () => { status.textContent = ''; send.disabled = sending; },
+            callback: () => { dialog.classList.remove('challenge-open'); if (dialog.open && !sending) { status.textContent = ''; send.disabled = false; } },
+            'open-callback': () => { if (dialog.open) dialog.classList.add('challenge-open'); },
+            'close-callback': () => dialog.classList.remove('challenge-open'),
             'expired-callback': () => { send.disabled = true; status.textContent = 'Verification expired. Please complete it again.'; },
             'error-callback': () => { send.disabled = true; status.textContent = 'Verification failed. Please try the check again.'; }
           });
@@ -249,7 +260,9 @@
       };
       document.getElementById('contact-open').addEventListener('click', () => {
         dialog.showModal();
-        if (script || widgetId !== undefined) return;
+        if (widgetId !== undefined) return;
+        if (window.hcaptcha?.render) { window.initLeoContactCaptcha(); return; }
+        if (script) return;
         status.textContent = 'Loading verification…';
         script = document.createElement('script');
         script.src = 'https://js.hcaptcha.com/1/api.js?onload=initLeoContactCaptcha&render=explicit&recaptchacompat=off';
@@ -258,6 +271,18 @@
         document.head.append(script);
       });
       document.getElementById('contact-close').addEventListener('click', () => dialog.close());
+      dialog.addEventListener('close', () => {
+        dialog.classList.remove('challenge-open');
+        const id = widgetId;
+        widgetId = undefined;
+        send.disabled = true;
+        if (id !== undefined) {
+          try { window.hcaptcha.close(id); } catch {}
+          try { window.hcaptcha.remove(id); } catch {}
+        }
+        widget.replaceChildren();
+        challenge.replaceChildren();
+      });
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
         if (sending || widgetId === undefined) return;
@@ -290,7 +315,7 @@
         } finally {
           clearTimeout(timeout);
           sending = false; send.disabled = true; email.readOnly = message.readOnly = false;
-          window.hcaptcha.reset(widgetId);
+          if (widgetId !== undefined) window.hcaptcha.reset(widgetId);
         }
       });
     })();
